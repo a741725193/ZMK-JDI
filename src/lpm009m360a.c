@@ -199,6 +199,21 @@ static int lpm009m360a_set_orientation(const struct device *dev,
     return -ENOTSUP;
 }
 
+#define LPM009M360A_VCOM_INTERVAL_MS 500
+
+K_THREAD_STACK_DEFINE(lpm009m360a_vcom_stack, 1024);
+static struct k_thread lpm009m360a_vcom_thread_data;
+static bool lpm009m360a_vcom_started;
+
+static void lpm009m360a_vcom_thread(void *dev_ptr, void *arg2, void *arg3) {
+    const struct device *dev = dev_ptr;
+
+    while (1) {
+        lpm009m360a_transmit(dev, LPM009M360A_CMD_VCOM, 0, NULL, 0);
+        k_msleep(LPM009M360A_VCOM_INTERVAL_MS);
+    }
+}
+
 static int lpm009m360a_init(const struct device *dev) {
     LOG_INF("initializing");
     const struct lpm009m360a_config *config = dev->config;
@@ -233,6 +248,14 @@ static int lpm009m360a_init(const struct device *dev) {
         LOG_ERR("Couldn't reset display");
         return ret;
     }
+
+    if (!lpm009m360a_vcom_started) {
+        k_thread_create(&lpm009m360a_vcom_thread_data, lpm009m360a_vcom_stack,
+                        K_THREAD_STACK_SIZEOF(lpm009m360a_vcom_stack),
+                        lpm009m360a_vcom_thread, (void *)dev, NULL, NULL, 14, 0, K_NO_WAIT);
+        lpm009m360a_vcom_started = true;
+    }
+
     LOG_INF("initialized");
     return 0;
 }
@@ -283,7 +306,10 @@ static const struct display_driver_api lpm009m360a_api = {
                                                                                                    \
     const static struct lpm009m360a_config lpm009m360a_config_##inst = {                           \
         .bus = SPI_DT_SPEC_INST_GET(                                                               \
-            inst, SPI_OP_MODE_MASTER | SPI_WORD_SET(8) | SPI_HOLD_ON_CS | SPI_LOCK_ON, 0),         \
+            inst,                                                                                  \
+            SPI_OP_MODE_MASTER | SPI_WORD_SET(8) | SPI_CS_ACTIVE_HIGH | SPI_HOLD_ON_CS |           \
+                SPI_LOCK_ON,                                                                       \
+            6),                                                                                    \
         .width = DT_INST_PROP(inst, width),                                                        \
         .height = DT_INST_PROP(inst, height),                                                      \
         .color_mode = DT_INST_PROP(inst, color_mode),                                              \
